@@ -1,8 +1,8 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="robots" content="noindex,nofollow"><title>持仓汇总</title><style>:root{color-scheme:light dark}body{margin:0;padding:16px;background:light-dark(#f5f7fb,#101722);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}@media(max-width:540px){body{padding:8px}}</style></head><body><div id="portfolio-report" aria-label="股票持仓盈亏交互报告">
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><meta name="robots" content="noindex,nofollow"><title>持仓汇总</title><style>:root{color-scheme:dark}body{margin:0;padding:16px;background:#101722;font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}@media(max-width:540px){body{padding:8px}}</style></head><body><div id="portfolio-report" aria-label="股票持仓盈亏交互报告">
 <style>
-#portfolio-report { --bg:light-dark(#fff,#18212f); --panel:light-dark(#f5f7fb,#222e3e); --ink:light-dark(#1c2b3f,#eef3f8); --muted:light-dark(#6e7c8e,#a9b5c3); --line:light-dark(#e3e9f0,#374659); --gain:light-dark(#c92f35,#ee7777); --loss:light-dark(#14845d,#69c49c); --warn:light-dark(#fff1d8,#534323); --warn-ink:light-dark(#966019,#f6d99d); color:var(--ink); background:var(--bg); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; border:1px solid var(--line); border-radius:18px; overflow:hidden; }
+#portfolio-report { --bg:#18212f; --panel:#222e3e; --ink:#eef3f8; --muted:#a9b5c3; --line:#374659; --gain:#ee7777; --loss:#69c49c; --warn:#534323; --warn-ink:#f6d99d; color-scheme:dark; color:var(--ink); background:var(--bg); font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; border:1px solid var(--line); border-radius:18px; overflow:hidden; }
 #portfolio-report * { box-sizing:border-box; }
-#portfolio-report .head { background:light-dark(#172a44,#101a29); color:#f7fbff; padding:22px 68px 22px 24px; position:relative; }
+#portfolio-report .head { background:#101a29; color:#f7fbff; padding:22px 68px 22px 24px; position:relative; }
 #portfolio-report h1 { color:inherit; font-size:23px; font-weight:600; margin:0; }
 #portfolio-report .head p { color:#b9c9d9; font-size:13px; margin:8px 0 0; }
 #portfolio-report .body { padding:20px 24px 24px; display:grid; grid-template-columns:minmax(0,1fr); gap:22px; }
@@ -18,7 +18,7 @@
 #portfolio-report .alert-item strong { white-space:nowrap; }
 #portfolio-report .stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
 #portfolio-report .metric { background:var(--panel); border-radius:12px; padding:13px 14px; }
-#portfolio-report .metric.today { grid-column:1/-1; background:light-dark(#eaf3fa,#213b50); }
+#portfolio-report .metric.today { grid-column:1/-1; background:#213b50; }
 #portfolio-report .metric em { display:block; color:var(--muted); font-size:13px; font-style:normal; margin-top:5px; }
 #portfolio-report .metric span { display:block; color:var(--muted); font-size:14px; }
 #portfolio-report .metric strong { display:block; margin-top:11px; font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
