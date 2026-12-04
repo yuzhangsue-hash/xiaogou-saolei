@@ -1,0 +1,76 @@
+name: Update portfolio and deploy Pages
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,17 15 * * 1-5'
+      timezone: 'Asia/Shanghai'
+    - cron: '17,27 16 * * 1-5'
+      timezone: 'Asia/Shanghai'
+    - cron: '7 17 * * 1-5'
+      timezone: 'Asia/Shanghai'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: portfolio-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout public site
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Fetch and verify today's quotes
+        id: quotes
+        env:
+          PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
+          PORTFOLIO_HOLDINGS_JSON: ${{ secrets.PORTFOLIO_HOLDINGS_JSON }}
+          PORTFOLIO_DEBT_JSON: ${{ secrets.PORTFOLIO_DEBT_JSON }}
+        run: python .github/portfolio/cloud_update.py
+
+      - name: Generate report
+        if: steps.quotes.outputs.publish == 'true'
+        env:
+          PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
+          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
+        run: python .github/portfolio/build_report.py
+
+      - name: Prepare static site without source data
+        if: steps.quotes.outputs.publish == 'true'
+        run: |
+          mkdir -p _site/portfolio
+          cp .nojekyll index.html generator-worker.js generator.js puzzle-data.js puzzle-library.js solver.js _site/
+          cp -R dogs _site/
+          cp '${{ runner.temp }}/portfolio-report.html' _site/portfolio/index.html
+          test ! -e _site/portfolio/holdings.json
+          test ! -e _site/portfolio/debt.json
+          test ! -e _site/portfolio/quotes.json
+
+      - name: Configure Pages
+        if: steps.quotes.outputs.publish == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        if: steps.quotes.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      - name: Deploy Pages
+        if: steps.quotes.outputs.publish == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v4
