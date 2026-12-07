@@ -7,7 +7,7 @@ on:
       timezone: 'Asia/Shanghai'
     - cron: '2,5 15 * * 1-5'
       timezone: 'Asia/Shanghai'
-    - cron: '10,17,27 16 * * 1-5'
+    - cron: '8,17,27 16 * * 1-5'
       timezone: 'Asia/Shanghai'
 
 permissions:
