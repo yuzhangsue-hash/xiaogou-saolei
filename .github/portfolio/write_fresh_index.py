@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Keep the fixed Pages URL fresh while retaining its last rendered report."""
+"""Keep the fixed Pages URL fresh while retaining its last rendered report.
+
+The browser reads only public report HTML; account source JSON stays in Actions.
+"""
 
 from html import escape
 import os
