@@ -1,0 +1,10 @@
+name: Portfolio schedule check
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '46,51 8 * * 1-5'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: date -u
