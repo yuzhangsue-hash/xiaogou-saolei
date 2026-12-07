@@ -177,7 +177,11 @@ def main():
             raise ValueError("Outside A-share close window")
         time.sleep((market_close - now).total_seconds())
         now = datetime.now(BEIJING)
-    final = now.time() >= datetime.strptime("16:10", "%H:%M").time()
+    hong_kong_close = now.replace(hour=16, minute=10, second=0, microsecond=0)
+    if now >= now.replace(hour=16, minute=0, second=0, microsecond=0) and now < hong_kong_close:
+        time.sleep((hong_kong_close - now).total_seconds())
+        now = datetime.now(BEIJING)
+    final = now >= hong_kong_close
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not final:
         prices = retry_quotes(A_STOCKS, today, False, market_close + timedelta(minutes=12))
