@@ -8,6 +8,7 @@ to the runner as repository secrets and are never written to the site artifact.
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
+from html import escape
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,12 @@ BEIJING = ZoneInfo("Asia/Shanghai")
 DATA_DIR = Path(os.environ.get("PORTFOLIO_DATA_DIR", Path(__file__).resolve().parent.parent / "data"))
 GOOGLE_FX_URL = "https://www.google.com/finance/quote/HKD-CNY?hl=zh"
 QUOTE_URL = "https://push2.eastmoney.com/api/qt/ulist.np/get"
+A_STOCKS = {
+    "000063": "中兴通讯", "301280": "珠城科技", "300568": "星源材质",
+    "002965": "祥鑫科技", "300235": "方直科技", "300733": "西菱动力",
+    "000518": "四环生物", "300614": "百川畅银", "688359": "三孚新科",
+    "002741": "光华科技",
+}
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; PortfolioClose/1.0)", "Accept-Language": "zh-CN,zh;q=0.9"}
 
 
@@ -79,12 +86,7 @@ def quote_url(code):
     return f"https://quote.eastmoney.com/{prefix}{code}.html"
 
 
-def fetch_quotes(holdings, today, now, final):
-    names = {}
-    for lot in holdings["lots"]:
-        names[lot["code"]] = lot["name"].removesuffix(" A").removesuffix(" H")
-    if len(names) != 11 or "06067" not in names:
-        raise ValueError("Expected 11 unique holdings, including 06067")
+def fetch_quotes(names, today, now, final):
     secids = ",".join(f"{market_id(code)}.{code}" for code in names)
     params = urlencode({"fltt": 2, "invt": 2, "fields": "f12,f13,f14,f2,f18,f124", "secids": secids})
     payload = json.loads(get(f"{QUOTE_URL}?{params}"))
@@ -103,7 +105,7 @@ def fetch_quotes(holdings, today, now, final):
             raise ValueError(f"Future quote timestamp for {code}")
         if code != "06067" and timestamp.time() < datetime.strptime("15:00", "%H:%M").time():
             raise ValueError(f"A-share close not confirmed for {code}")
-        if code == "06067" and final and timestamp.time() < datetime.strptime("16:00", "%H:%M").time():
+        if code == "06067" and final and timestamp.time() < datetime.strptime("16:10", "%H:%M").time():
             raise ValueError("Hong Kong close not confirmed yet")
         current = decimal(row.get("f2"), f"{code} price")
         previous = decimal(row.get("f18"), f"{code} previous close")
@@ -113,6 +115,31 @@ def fetch_quotes(holdings, today, now, final):
             "url": quote_url(code),
         }
     return found
+
+
+def write_a_report(prices, now):
+    rows = []
+    for code, name in A_STOCKS.items():
+        current = Decimal(prices[code]["price"])
+        previous = Decimal(prices[code]["previous_close"])
+        change = (current / previous - 1) * 100
+        rows.append(f'<tr><th>{escape(name)}<small>{code}</small></th><td>{current:.2f}</td><td class="{("up" if change >= 0 else "down")}">{change:+.2f}%</td></tr>')
+    page = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta name="robots" content="noindex,nofollow"><title>持仓汇总</title><style>:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;padding:16px;background:#101722;color:#eef3f8;font-family:"PingFang SC","Microsoft YaHei",sans-serif}.card{max-width:1100px;margin:auto;background:#18212f;border:1px solid #374659;border-radius:18px;overflow:hidden}header{background:#101a29;padding:22px}h1{margin:0;font-size:23px}p{color:#b9c9d9;font-size:13px;line-height:1.6}main{padding:20px}h2{font-size:17px}.table{overflow-x:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:12px 8px;border-bottom:1px solid #374659;text-align:right}th{text-align:left;font-weight:500}small{display:block;color:#a9b5c3}.up{color:#ee7777}.down{color:#69c49c}@media(max-width:540px){body{padding:8px}header,main{padding:18px}}</style></head><body><div class="card"><header><h1>持仓汇总</h1><p>''' + escape(now.strftime('%Y-%m-%d %H:%M 北京时间')) + ''' · A 股收盘速报</p></header><main><h2>A 股收盘价</h2><p>港股、饼图及全部盈亏将在港股收盘后更新。</p><div class="table"><table><thead><tr><th>股票</th><th>收盘价 ¥/股</th><th>较昨收</th></tr></thead><tbody>''' + ''.join(rows) + '''</tbody></table></div></main></div></body></html>'''
+    target = Path(os.environ.get("PORTFOLIO_OUTPUT", DATA_DIR.parent / "dist" / "index.html"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(page)
+
+
+def retry_quotes(names, today, final, deadline):
+    while True:
+        now = datetime.now(BEIJING)
+        try:
+            return fetch_quotes(names, today, now, final)
+        except (ValueError, RuntimeError) as error:
+            if now >= deadline:
+                raise
+            print(f"Waiting for confirmed close: {error}", flush=True)
+            time.sleep(8)
 
 
 def fetch_fx(today, now):
@@ -144,10 +171,22 @@ def main():
     if now.weekday() >= 5:
         print("No weekday close; retaining previous report")
         return 0
-    if now.time() < datetime.strptime("15:05", "%H:%M").time():
-        raise ValueError("Market close window has not started")
-    final = now.time() >= datetime.strptime("16:15", "%H:%M").time()
+    market_close = now.replace(hour=15, minute=0, second=0, microsecond=0)
+    if now < market_close:
+        if (market_close - now) > timedelta(minutes=15):
+            raise ValueError("Outside A-share close window")
+        time.sleep((market_close - now).total_seconds())
+        now = datetime.now(BEIJING)
+    final = now.time() >= datetime.strptime("16:10", "%H:%M").time()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if not final:
+        prices = retry_quotes(A_STOCKS, today, False, market_close + timedelta(minutes=12))
+        write_a_report(prices, datetime.now(BEIJING))
+        print(f"Verified {len(prices)} A-share closes for {today.isoformat()}")
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                output.write("publish=true\nstage=a\n")
+        return 0
     for filename, secret in (("holdings.json", "PORTFOLIO_HOLDINGS_JSON"), ("debt.json", "PORTFOLIO_DEBT_JSON")):
         target = DATA_DIR / filename
         if not target.exists():
@@ -158,8 +197,21 @@ def main():
             target.write_text(raw)
             target.chmod(0o600)
     holdings = json.loads((DATA_DIR / "holdings.json").read_text())
-    prices = fetch_quotes(holdings, today, now, final)
-    fx = fetch_fx(today, now)
+    names = {lot["code"]: lot["name"].removesuffix(" A").removesuffix(" H") for lot in holdings["lots"]}
+    if len(names) != 11 or "06067" not in names:
+        raise ValueError("Expected 11 unique holdings, including 06067")
+    deadline = now.replace(hour=16, minute=45, second=0, microsecond=0)
+    prices = retry_quotes(names, today, True, deadline)
+    while True:
+        try:
+            fx = fetch_fx(today, datetime.now(BEIJING))
+            break
+        except (ValueError, RuntimeError) as error:
+            if datetime.now(BEIJING) >= deadline:
+                raise
+            print(f"Waiting for current HKD/CNY rate: {error}", flush=True)
+            time.sleep(8)
+    now = datetime.now(BEIJING)
     quote = {
         "as_of": now.strftime("%Y-%m-%d %H:%M 收盘后报价（北京时间）"),
         "previous_close_date": "上一交易日",
@@ -176,6 +228,7 @@ def main():
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write("publish=true\n")
+            output.write("stage=final\n")
     return 0
 
 
