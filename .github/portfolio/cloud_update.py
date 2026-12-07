@@ -133,15 +133,17 @@ def write_a_report(prices, now):
 
 
 def retry_quotes(names, today, final, deadline):
+    attempts = 0
     while True:
         now = datetime.now(BEIJING)
         try:
             return fetch_quotes(names, today, now, final)
         except (ValueError, RuntimeError) as error:
-            if now >= deadline:
+            attempts += 1
+            if now >= deadline or (final and attempts >= 3):
                 raise
             print(f"Waiting for confirmed close: {error}", flush=True)
-            time.sleep(8)
+            time.sleep(8 if not final else 15)
 
 
 def fetch_fx(today, now):
@@ -212,15 +214,17 @@ def main():
         raise ValueError("Expected 11 unique holdings, including 06067")
     deadline = now.replace(hour=16, minute=30, second=0, microsecond=0)
     prices = retry_quotes(names, today, True, deadline)
+    fx_attempts = 0
     while True:
         try:
             fx = fetch_fx(today, datetime.now(BEIJING))
             break
         except (ValueError, RuntimeError) as error:
-            if datetime.now(BEIJING) >= deadline:
+            fx_attempts += 1
+            if datetime.now(BEIJING) >= deadline or fx_attempts >= 3:
                 raise
             print(f"Waiting for current HKD/CNY rate: {error}", flush=True)
-            time.sleep(8)
+            time.sleep(15)
     now = datetime.now(BEIJING)
     quote = {
         "as_of": now.strftime("%Y-%m-%d %H:%M 收盘后报价（北京时间）"),
