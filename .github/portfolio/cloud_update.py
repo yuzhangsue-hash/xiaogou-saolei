@@ -105,8 +105,10 @@ def fetch_quotes(names, today, now, final):
             raise ValueError(f"Future quote timestamp for {code}")
         if code != "06067" and timestamp.time() < datetime.strptime("15:00", "%H:%M").time():
             raise ValueError(f"A-share close not confirmed for {code}")
-        if code == "06067" and final and timestamp.time() < datetime.strptime("16:10", "%H:%M").time():
-            raise ValueError("Hong Kong close not confirmed yet")
+        # HKEX's closing auction ends randomly between 16:08 and 16:10.
+        # A final quote can therefore legitimately carry a pre-16:10 timestamp.
+        if code == "06067" and final and timestamp.time() < datetime.strptime("16:08", "%H:%M").time():
+            raise ValueError("Hong Kong closing auction quote not confirmed yet")
         current = decimal(row.get("f2"), f"{code} price")
         previous = decimal(row.get("f18"), f"{code} previous close")
         found[code] = {
@@ -208,7 +210,7 @@ def main():
     names = {lot["code"]: lot["name"].removesuffix(" A").removesuffix(" H") for lot in holdings["lots"]}
     if len(names) != 11 or "06067" not in names:
         raise ValueError("Expected 11 unique holdings, including 06067")
-    deadline = now.replace(hour=16, minute=45, second=0, microsecond=0)
+    deadline = now.replace(hour=16, minute=30, second=0, microsecond=0)
     prices = retry_quotes(names, today, True, deadline)
     while True:
         try:
