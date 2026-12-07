@@ -63,11 +63,14 @@ jobs:
 
       - name: Prepare static site without source data
         if: steps.quotes.outputs.publish == 'true'
+        env:
+          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
+          PORTFOLIO_SITE_DIR: _site/portfolio
         run: |
           mkdir -p _site/portfolio
           cp .nojekyll index.html generator-worker.js generator.js puzzle-data.js puzzle-library.js solver.js _site/
           cp -R dogs _site/
-          cp '${{ runner.temp }}/portfolio-report.html' _site/portfolio/index.html
+          python .github/portfolio/write_fresh_index.py
           test ! -e _site/portfolio/holdings.json
           test ! -e _site/portfolio/debt.json
           test ! -e _site/portfolio/quotes.json
