@@ -2,6 +2,9 @@ name: Update portfolio and deploy Pages
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/portfolio-pages.yml'
   schedule:
     # UTC: 14:58, 15:02/15:05, 16:08/16:17/16:27 in Beijing.
     - cron: '58 6 * * 1-5'
