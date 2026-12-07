@@ -50,6 +50,18 @@ jobs:
           PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
         run: python .github/portfolio/build_report.py
 
+      - name: Preserve full report and refresh A-share figures
+        if: steps.quotes.outputs.stage == 'a'
+        env:
+          PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
+          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
+          PORTFOLIO_PREVIOUS_HTML: ${{ runner.temp }}/portfolio-previous.html
+        run: |
+          curl --fail --location --silent --show-error --max-time 25 \
+            'https://yuzhangsue-hash.github.io/xiaogou-saolei/portfolio/index.html' \
+            --output "$PORTFOLIO_PREVIOUS_HTML"
+          python .github/portfolio/update_a_close.py
+
       - name: Prepare static site without source data
         if: steps.quotes.outputs.publish == 'true'
         run: |
