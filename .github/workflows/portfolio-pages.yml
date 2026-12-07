@@ -2,6 +2,9 @@ name: Update portfolio and deploy Pages
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/portfolio/write_fresh_index.py'
   schedule:
     # Start the runner at 14:58/16:05 Beijing; cloud_update.py waits until
     # 15:00/16:10 before requesting prices. 15:03 is the A-share fallback.
