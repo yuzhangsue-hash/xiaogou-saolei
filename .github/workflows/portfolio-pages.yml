@@ -3,11 +3,11 @@ name: Update portfolio and deploy Pages
 on:
   workflow_dispatch:
   schedule:
-    - cron: '7,17 15 * * 1-5'
+    - cron: '58 14 * * 1-5'
       timezone: 'Asia/Shanghai'
-    - cron: '17,27 16 * * 1-5'
+    - cron: '2,5 15 * * 1-5'
       timezone: 'Asia/Shanghai'
-    - cron: '7 17 * * 1-5'
+    - cron: '10,17,27 16 * * 1-5'
       timezone: 'Asia/Shanghai'
 
 permissions:
@@ -38,12 +38,13 @@ jobs:
         id: quotes
         env:
           PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
+          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
           PORTFOLIO_HOLDINGS_JSON: ${{ secrets.PORTFOLIO_HOLDINGS_JSON }}
           PORTFOLIO_DEBT_JSON: ${{ secrets.PORTFOLIO_DEBT_JSON }}
         run: python .github/portfolio/cloud_update.py
 
       - name: Generate report
-        if: steps.quotes.outputs.publish == 'true'
+        if: steps.quotes.outputs.stage == 'final'
         env:
           PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
           PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
