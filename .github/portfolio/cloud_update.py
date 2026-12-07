@@ -183,14 +183,6 @@ def main():
         now = datetime.now(BEIJING)
     final = now >= hong_kong_close
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    if not final:
-        prices = retry_quotes(A_STOCKS, today, False, market_close + timedelta(minutes=12))
-        write_a_report(prices, datetime.now(BEIJING))
-        print(f"Verified {len(prices)} A-share closes for {today.isoformat()}")
-        if os.environ.get("GITHUB_OUTPUT"):
-            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                output.write("publish=true\nstage=a\n")
-        return 0
     for filename, secret in (("holdings.json", "PORTFOLIO_HOLDINGS_JSON"), ("debt.json", "PORTFOLIO_DEBT_JSON")):
         target = DATA_DIR / filename
         if not target.exists():
@@ -200,6 +192,18 @@ def main():
             json.loads(raw)
             target.write_text(raw)
             target.chmod(0o600)
+    if not final:
+        prices = retry_quotes(A_STOCKS, today, False, market_close + timedelta(minutes=12))
+        quote = {
+            "as_of": datetime.now(BEIJING).strftime("%Y-%m-%d %H:%M A股收盘后报价（北京时间）"),
+            "prices": prices,
+        }
+        (DATA_DIR / "quotes.json").write_text(json.dumps(quote, ensure_ascii=False))
+        print(f"Verified {len(prices)} A-share closes for {today.isoformat()}")
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                output.write("publish=true\nstage=a\n")
+        return 0
     holdings = json.loads((DATA_DIR / "holdings.json").read_text())
     names = {lot["code"]: lot["name"].removesuffix(" A").removesuffix(" H") for lot in holdings["lots"]}
     if len(names) != 11 or "06067" not in names:
