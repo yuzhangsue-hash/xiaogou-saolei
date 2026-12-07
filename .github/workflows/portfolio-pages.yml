@@ -2,14 +2,11 @@ name: Update portfolio and deploy Pages
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/portfolio-pages.yml'
   schedule:
-    # UTC: 14:58, 15:02/15:05, 16:08/16:17/16:27 in Beijing.
+    # UTC equivalents of Beijing's 14:58, 15:03 backup, and 16:10.
     - cron: '58 6 * * 1-5'
-    - cron: '2,5 7 * * 1-5'
-    - cron: '8,17,27 8 * * 1-5'
+    - cron: '3 7 * * 1-5'
+    - cron: '10 8 * * 1-5'
 
 permissions:
   contents: read
