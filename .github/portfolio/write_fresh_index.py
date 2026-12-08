@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Keep the fixed Pages URL fresh while retaining its last rendered report.
 
+Deployment refresh requested after the 2026-12-08 A-share close.
+
 The browser reads only public report HTML; account source JSON stays in Actions.
 """
 
