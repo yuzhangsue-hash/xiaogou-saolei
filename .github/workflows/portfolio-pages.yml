@@ -91,6 +91,10 @@ jobs:
         with:
           path: _site
 
+      - name: Allow Pages artifact metadata to become available
+        if: steps.quotes.outputs.publish == 'true'
+        run: sleep 12
+
       - name: Deploy Pages
         if: steps.quotes.outputs.publish == 'true'
         id: deployment
