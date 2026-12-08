@@ -5,12 +5,16 @@ on:
   push:
     paths:
       - '.github/portfolio/write_fresh_index.py'
+      - '.github/workflows/portfolio-pages.yml'
+      - 'portfolio/index.html'
   schedule:
-    # Start the runner at 14:58/16:05 Beijing; cloud_update.py waits until
-    # 15:00/16:10 before requesting prices. 15:03 is the A-share fallback.
-    - cron: '58 6 * * 1-5'
-    - cron: '3 7 * * 1-5'
+    # Beijing 14:57 and 15:02. The early runner waits for the 15:00 close.
+    # Beijing 16:05 and 16:10. The early runner waits for the HK close.
+    # Editing the cron also refreshes the schedule actor.
+    - cron: '57 6 * * 1-5'
+    - cron: '2 7 * * 1-5'
     - cron: '5 8 * * 1-5'
+    - cron: '10 8 * * 1-5'
 
 permissions:
   contents: read
