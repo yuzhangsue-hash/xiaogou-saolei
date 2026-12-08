@@ -34,6 +34,11 @@ def main():
     if '<div id="portfolio-report"' not in page or '个股市值占比' not in page or '账户持仓市值占比' not in page:
         raise ValueError("Previous full report is unavailable; keeping the published page")
     quotes = json.loads((DATA_DIR / "quotes.json").read_text())
+    # A scheduled fallback may run after today's A-close report was published.
+    # Keep that complete report instead of trying to transform it a second time.
+    if "今日盈亏（仅 A 股）" in page and f'本次报价 {quotes["as_of"][:10]}' in page:
+        OUTPUT.write_text(page)
+        return
     lots = json.loads((DATA_DIR / "holdings.json").read_text())["lots"]
     prices = quotes["prices"]
     if "06067" in prices or any(code not in prices for code in {lot["code"] for lot in lots if lot["currency"] == "CNY"}):
