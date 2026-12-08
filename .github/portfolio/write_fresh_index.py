@@ -15,6 +15,9 @@ import re
 source = Path(os.environ["PORTFOLIO_OUTPUT"])
 site = Path(os.environ["PORTFOLIO_SITE_DIR"])
 report = source.read_text()
+# A-close updates start from yesterday's full report, which already has this
+# marker. Remove it before adding today's marker so the browser sees one date.
+report = re.sub(r'<meta name="report-as-of" content="[^"]*">', '', report)
 match = re.search(r"本次报价 (\d{4}-\d{2}-\d{2} \d{2}:\d{2})", report)
 if not match or '<div id="portfolio-report"' not in report:
     raise ValueError("Refusing to publish an incomplete portfolio report")
