@@ -140,7 +140,7 @@ def retry_quotes(names, today, final, deadline):
             return fetch_quotes(names, today, now, final)
         except (ValueError, RuntimeError) as error:
             attempts += 1
-            if now >= deadline or (final and attempts >= 3):
+            if now >= deadline:
                 raise
             print(f"Waiting for confirmed close: {error}", flush=True)
             time.sleep(8 if not final else 15)
@@ -221,7 +221,7 @@ def main():
             break
         except (ValueError, RuntimeError) as error:
             fx_attempts += 1
-            if datetime.now(BEIJING) >= deadline or fx_attempts >= 3:
+            if datetime.now(BEIJING) >= deadline:
                 raise
             print(f"Waiting for current HKD/CNY rate: {error}", flush=True)
             time.sleep(15)
