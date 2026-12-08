@@ -132,6 +132,7 @@ def write_a_report(prices, now):
     target.write_text(page)
 
 
+# HK close: keep retrying transient quote failures within this single run.
 def retry_quotes(names, today, final, deadline):
     attempts = 0
     while True:
