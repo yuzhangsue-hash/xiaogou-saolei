@@ -64,7 +64,9 @@ def get(url, retries=3):
             last = exc
             if attempt < retries - 1:
                 time.sleep(3 * (attempt + 1))
-    raise RuntimeError(f"Public data source unavailable: {url.split('?')[0]} ({type(last).__name__})") from last
+    status = getattr(last, 'code', None)
+    detail = f'{type(last).__name__} {status}' if status else type(last).__name__
+    raise RuntimeError(f"Public data source unavailable: {url.split('?')[0]} ({detail})") from last
 
 
 def decimal(value, label):
