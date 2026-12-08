@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - '.github/portfolio/write_fresh_index.py'
+      - '.github/portfolio/**'
       - '.github/workflows/portfolio-pages.yml'
       - 'portfolio/index.html'
   schedule:
