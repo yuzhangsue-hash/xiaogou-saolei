@@ -34,11 +34,6 @@ def main():
     if '<div id="portfolio-report"' not in page or '个股市值占比' not in page or '账户持仓市值占比' not in page:
         raise ValueError("Previous full report is unavailable; keeping the published page")
     quotes = json.loads((DATA_DIR / "quotes.json").read_text())
-    # A scheduled fallback may run after today's A-close report was published.
-    # Keep that complete report instead of trying to transform it a second time.
-    if "今日盈亏（仅 A 股）" in page and f'本次报价 {quotes["as_of"][:10]}' in page:
-        OUTPUT.write_text(page)
-        return
     lots = json.loads((DATA_DIR / "holdings.json").read_text())["lots"]
     prices = quotes["prices"]
     if "06067" in prices or any(code not in prices for code in {lot["code"] for lot in lots if lot["currency"] == "CNY"}):
@@ -64,6 +59,51 @@ def main():
         by_account[lot["account"]].append(lot)
         if lot["currency"] == "CNY":
             by_stock[lot["code"]].append(lot)
+
+    # Rebuild the A-share warnings from the same closing quotes as the tables.
+    # The Hong Kong quote has not closed yet, so retain its previous warning row.
+    alert_pattern = re.compile(r'<section class="alert-panel" aria-label="回本预警">.*?</section>', re.S)
+    alert_match = alert_pattern.search(page)
+    if not alert_match:
+        raise ValueError("Previous report is missing break-even warnings")
+    hk_warnings = []
+    for row in re.findall(r'<tr><th scope="row">.*?</tr>', alert_match.group(0)):
+        if '<small>06067</small>' in row:
+            rise_match = re.search(r'</td><td>([0-9.]+)%</td>', row)
+            if not rise_match:
+                raise ValueError("Invalid Hong Kong break-even warning")
+            hk_warnings.append((Decimal(rise_match.group(1)), row))
+    warning_rows = list(hk_warnings)
+    for account, items in by_account.items():
+        grouped = defaultdict(list)
+        for lot in items:
+            if lot["currency"] == "CNY":
+                grouped[lot["code"]].append(lot)
+        for code, group in grouped.items():
+            shares = sum(lot["quantity"] for lot in group)
+            average_cost = sum((Decimal(lot["cost"]) * lot["quantity"] for lot in group), Decimal(0)) / shares
+            current = Decimal(prices[code]["price"])
+            if current >= average_cost:
+                continue
+            rise = average_cost / current - 1
+            limit = Decimal("0.20") if code.startswith(("3", "688")) else Decimal("0.10")
+            if rise <= limit:
+                fmt = lambda value: f'{value:.4f}'.rstrip('0').rstrip('.')
+                row = (f'<tr><th scope="row">{escape(account)}</th>'
+                       f'<td>{escape(group[0]["name"])}<small>{code}</small></td>'
+                       f'<td>{rise * 100:.2f}%</td>'
+                       f'<td>{fmt(average_cost)}<small>元/股</small></td>'
+                       f'<td>{fmt(current)}<small>元/股</small></td></tr>')
+                warning_rows.append((rise * 100, row))
+    warning_rows.sort(key=lambda item: item[0])
+    alert = f'<section class="alert-panel" aria-label="回本预警"><h2>回本预警 · {len(warning_rows)} 笔</h2>'
+    if warning_rows:
+        alert += ('<table class="alert-table"><thead><tr><th scope="col">账户</th><th scope="col">股票名称</th>'
+                  '<th scope="col">需上涨比例</th><th scope="col">回本价格</th><th scope="col">现价</th>'
+                  '</tr></thead><tbody>' + ''.join(row for _, row in warning_rows) + '</tbody></table>')
+    else:
+        alert += '<p>目前没有进入回本预警区间的持仓。</p>'
+    page = page[:alert_match.start()] + alert + '</section>' + page[alert_match.end():]
 
     account_delta = defaultdict(lambda: Decimal(0))
     account_day = defaultdict(lambda: Decimal(0))
@@ -98,7 +138,7 @@ def main():
         lambda m: m.group(1) + '交易日 15:00 开始更新 · 本次报价 ' + escape(quotes["as_of"]) +
         ' · 人民币 · 港股及饼图沿用上一完整报告' + m.group(2), page, "report date")
     page = replace_once(
-        r'<div class="metric today"><span>今日盈亏</span><strong class="[^"]+">[^<]*</strong><em>[^<]*</em></div>',
+        r'<div class="metric today"><span>今日盈亏(?:（仅 A 股）)?</span><strong class="[^"]+">[^<]*</strong><em>[^<]*</em></div>',
         f'<div class="metric today"><span>今日盈亏（仅 A 股）</span><strong class="{tag(total_day)}">¥ {money(total_day)}</strong><em>港股今日盈亏将在 16:10 更新</em></div>',
         page, "daily total")
 
@@ -157,13 +197,22 @@ def main():
             old = re.search(pattern, body)
             if not old:
                 raise ValueError(f"Missing {account} {code} detail")
-            # Preserve the cost and break-even cell from the last full report.
+            # Preserve cost, but calculate break-even status from today's close.
             raw_cells = re.findall(r'<td(?: class="[^"]+")?>.*?</td>', old.group(0))
             cells = [re.sub(r'^<td(?: class="[^"]+")?>|</td>$', '', cell) for cell in raw_cells]
             if len(cells) != 8:
                 raise ValueError(f"Invalid {account} {code} detail")
+            average_cost = cost / shares
+            if current >= average_cost:
+                alert_cell = '<td class="gain">已回本</td>'
+            else:
+                rise = average_cost / current - 1
+                limit = Decimal("0.20") if code.startswith(("3", "688")) else Decimal("0.10")
+                near = rise <= limit
+                label = ('回本预警 · ' if near else '') + f'距回本还需上涨 {rise * 100:.2f}%'
+                alert_cell = f'<td class="{"break-even near" if near else "break-even"}">{label}</td>'
             row = (f'<tr><td>{cells[0]}</td><td>{shares:,}</td>{raw_cells[2]}'
-                   f'<td>¥ {current:.3f}</td>{raw_cells[4]}'
+                   f'<td>¥ {current:.3f}</td>{alert_cell}'
                    f'<td>{amount(market)}</td><td class="{tag(pnl)}">{money(pnl)}</td>'
                    f'<td class="{tag(day)}">{money(day)}</td></tr>')
             body = body[:old.start()] + row + body[old.end():]
