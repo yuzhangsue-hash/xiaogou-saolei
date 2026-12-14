@@ -64,9 +64,7 @@ def get(url, retries=3):
             last = exc
             if attempt < retries - 1:
                 time.sleep(3 * (attempt + 1))
-    status = getattr(last, 'code', None)
-    detail = f'{type(last).__name__} {status}' if status else type(last).__name__
-    raise RuntimeError(f"Public data source unavailable: {url.split('?')[0]} ({detail})") from last
+    raise RuntimeError(f"Public data source unavailable: {url.split('?')[0]} ({type(last).__name__})") from last
 
 
 def decimal(value, label):
@@ -134,7 +132,6 @@ def write_a_report(prices, now):
     target.write_text(page)
 
 
-# HK close: keep retrying transient quote failures within this single run.
 def retry_quotes(names, today, final, deadline):
     attempts = 0
     while True:
@@ -143,7 +140,7 @@ def retry_quotes(names, today, final, deadline):
             return fetch_quotes(names, today, now, final)
         except (ValueError, RuntimeError) as error:
             attempts += 1
-            if now >= deadline:
+            if now >= deadline or (final and attempts >= 3):
                 raise
             print(f"Waiting for confirmed close: {error}", flush=True)
             time.sleep(8 if not final else 15)
@@ -216,7 +213,10 @@ def main():
     if len(names) != 11 or "06067" not in names:
         raise ValueError("Expected 11 unique holdings, including 06067")
     deadline = now.replace(hour=16, minute=30, second=0, microsecond=0)
-    prices = retry_quotes(names, today, True, deadline)
+    # Keep the working A-share batch separate from the Hong Kong request.
+    # A combined 11-symbol request can fail upstream even when the A batch works.
+    prices = retry_quotes({code: name for code, name in names.items() if code != "06067"}, today, True, deadline)
+    prices.update(retry_quotes({"06067": names["06067"]}, today, True, deadline))
     fx_attempts = 0
     while True:
         try:
@@ -224,7 +224,7 @@ def main():
             break
         except (ValueError, RuntimeError) as error:
             fx_attempts += 1
-            if datetime.now(BEIJING) >= deadline:
+            if datetime.now(BEIJING) >= deadline or fx_attempts >= 3:
                 raise
             print(f"Waiting for current HKD/CNY rate: {error}", flush=True)
             time.sleep(15)
