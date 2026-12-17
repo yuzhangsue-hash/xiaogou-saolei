@@ -64,7 +64,7 @@ def get(url, retries=3):
             last = exc
             if attempt < retries - 1:
                 time.sleep(3 * (attempt + 1))
-    raise RuntimeError(f"Public data source unavailable: {url.split('?')[0]} ({type(last).__name__})") from last
+    raise RuntimeError(f"Public data source unavailable: {url.split('?')[0]} ({type(last).__name__} {getattr(last, 'code', '')})") from last
 
 
 def decimal(value, label):
@@ -86,12 +86,12 @@ def quote_url(code):
     return f"https://quote.eastmoney.com/{prefix}{code}.html"
 
 
-def fetch_quotes(names, today, now, final):
+def fetch_quotes(names, today, now, final, endpoint=QUOTE_URL):
     secids = ",".join(f"{market_id(code)}.{code}" for code in names)
     params = urlencode({"fltt": 2, "invt": 2, "fields": "f12,f13,f14,f2,f18,f124", "secids": secids})
-    payload = json.loads(get(f"{QUOTE_URL}?{params}"))
-    rows = payload.get("data", {}).get("diff", [])
-    if len(rows) != len(names):
+    payload = json.loads(get(f"{endpoint}?{params}", retries=1))
+    rows = (payload.get("data") or {}).get("diff") or []
+    if len(rows) != len(names) or {r.get("f12") for r in rows} != set(names):
         raise ValueError(f"Quote coverage {len(rows)}/{len(names)}")
     found = {}
     for row in rows:
@@ -133,26 +133,28 @@ def write_a_report(prices, now):
 
 
 def retry_quotes(names, today, final, deadline):
-    attempts = 0
+    market = "HK" if "06067" in names else "A"
     while True:
-        now = datetime.now(BEIJING)
-        try:
-            return fetch_quotes(names, today, now, final)
-        except (ValueError, RuntimeError) as error:
-            attempts += 1
-            if now >= deadline or (final and attempts >= 3):
-                raise
-            print(f"Waiting for confirmed close: {error}", flush=True)
-            time.sleep(8 if not final else 15)
+        for endpoint in (QUOTE_URL, QUOTE_URL.replace("//push2.", "//82.push2.")):
+            try:
+                result = fetch_quotes(names, today, datetime.now(BEIJING), final, endpoint)
+                print(f"Verified {market} closes via {endpoint}", flush=True)
+                return result
+            except (ValueError, RuntimeError, KeyError, TypeError, AttributeError) as error:
+                print(f"{market} close pending: {error}", flush=True)
+        if datetime.now(BEIJING) >= deadline:
+            raise RuntimeError(f"{market} close unavailable from both endpoints")
+        time.sleep(15 if final else 8)
 
 
-def fetch_fx(today, now):
+def fetch_fx(today, now, url=GOOGLE_FX_URL):
     parser = VisibleText()
-    parser.feed(get(GOOGLE_FX_URL))
+    parser.feed(get(url, retries=1))
     parts = parser.parts
     try:
-        marker = parts.index("港元 / 人民币")
-    except ValueError as exc:
+        marker = next(i for i, part in enumerate(parts) if re.sub(r"\s+", "", part) in
+                      ("港元/人民币", "港币/人民币", "港元兑人民币", "HKD/CNY"))
+    except StopIteration as exc:
         raise ValueError("Google Finance HKD/CNY label missing") from exc
     candidate = next((part for part in parts[marker + 1:marker + 9] if re.fullmatch(r"\d+\.\d{3,6}", part)), None)
     rate = decimal(candidate, "HKD/CNY rate")
@@ -166,7 +168,7 @@ def fetch_fx(today, now):
     timestamp = datetime(today.year, month, day, hour, minute, second, tzinfo=timezone.utc).astimezone(BEIJING)
     if timestamp.date() != today or not timedelta(0) <= now - timestamp <= timedelta(minutes=45):
         raise ValueError(f"Stale HKD/CNY rate: {timestamp.isoformat()}")
-    return {"rate": str(rate), "time": timestamp.strftime("%Y-%m-%d %H:%M:%S 北京时间（Google财经）"), "url": GOOGLE_FX_URL}
+    return {"rate": str(rate), "time": timestamp.strftime("%Y-%m-%d %H:%M:%S 北京时间（Google财经）"), "url": url}
 
 
 def main():
@@ -212,7 +214,7 @@ def main():
     names = {lot["code"]: lot["name"].removesuffix(" A").removesuffix(" H") for lot in holdings["lots"]}
     if len(names) != 11 or "06067" not in names:
         raise ValueError("Expected 11 unique holdings, including 06067")
-    deadline = now.replace(hour=16, minute=30, second=0, microsecond=0)
+    deadline = max(now.replace(hour=16, minute=30, second=0, microsecond=0), now + timedelta(minutes=2))
     # Keep the working A-share batch separate from the Hong Kong request.
     # A combined 11-symbol request can fail upstream even when the A batch works.
     prices = retry_quotes({code: name for code, name in names.items() if code != "06067"}, today, True, deadline)
@@ -220,14 +222,17 @@ def main():
     fx_attempts = 0
     while True:
         try:
-            fx = fetch_fx(today, datetime.now(BEIJING))
+            url = GOOGLE_FX_URL if fx_attempts % 2 == 0 else GOOGLE_FX_URL + "-CN"
+            fx = fetch_fx(today, datetime.now(BEIJING), url)
+            print("Verified current Google Finance HKD/CNY rate", flush=True)
             break
         except (ValueError, RuntimeError) as error:
             fx_attempts += 1
-            if datetime.now(BEIJING) >= deadline or fx_attempts >= 3:
+            if datetime.now(BEIJING) >= deadline and fx_attempts >= 2:
                 raise
             print(f"Waiting for current HKD/CNY rate: {error}", flush=True)
-            time.sleep(15)
+            if fx_attempts % 2 == 0:
+                time.sleep(15)
     now = datetime.now(BEIJING)
     quote = {
         "as_of": now.strftime("%Y-%m-%d %H:%M 收盘后报价（北京时间）"),
