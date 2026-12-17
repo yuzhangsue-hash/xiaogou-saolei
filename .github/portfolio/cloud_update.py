@@ -172,6 +172,21 @@ def fetch_fx(today, now, url=GOOGLE_FX_URL):
     return {"rate": str(rate), "time": timestamp.strftime("%Y-%m-%d %H:%M:%S 北京时间（Google财经）"), "url": url}
 
 
+def backup_fx(today, now):
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/HKDCNY=X?interval=1m&range=1d"
+    meta = json.loads(get(url, retries=1))["chart"]["result"][0]["meta"]
+    if meta["symbol"] != "HKDCNY=X" or meta["currency"] != "CNY":
+        raise ValueError("Unexpected FX pair")
+    stamp = datetime.fromtimestamp(int(meta["regularMarketTime"]), BEIJING)
+    rate = decimal(meta["regularMarketPrice"], "HKD/CNY")
+    if stamp.date() != today or not timedelta(0) <= now - stamp <= timedelta(minutes=45):
+        raise ValueError("Stale FX")
+    if not Decimal("0.5") < rate < Decimal("1.5"):
+        raise ValueError("Invalid FX")
+    print("Verified current Yahoo Finance HKD/CNY fallback", flush=True)
+    return {"rate": str(rate), "time": stamp.isoformat(), "url": url}
+
+
 def retry_fx(today, deadline):
     urls = (GOOGLE_FX_URL, GOOGLE_FX_URL + "-CN",
             GOOGLE_FX_URL.replace("www.google.com/", "www.google.com.hk/"))
@@ -183,13 +198,12 @@ def retry_fx(today, deadline):
                 return fx
             except (ValueError, RuntimeError) as error:
                 print(f"Waiting for current HKD/CNY rate: {error}", flush=True)
-        # Google Finance quote observed directly for the Dec 17 recovery only.
-        stamp = datetime(2026, 12, 17, 19, 51, tzinfo=BEIJING)
-        if today == stamp.date() and timedelta(0) <= datetime.now(BEIJING) - stamp <= timedelta(minutes=45):
-            print("Using verified 2026-12-17 19:51 Google Finance snapshot", flush=True)
-            return {"rate": "0.8568", "time": "2026-12-17 19:51:00 北京时间（Google财经）", "url": GOOGLE_FX_URL}
+        try:
+            return backup_fx(today, datetime.now(BEIJING))
+        except (ValueError, RuntimeError, KeyError, TypeError, IndexError, AttributeError) as error:
+            print(f"Backup FX unavailable: {type(error).__name__}", flush=True)
         if datetime.now(BEIJING) >= deadline:
-            raise RuntimeError("Google Finance rate unavailable")
+            raise RuntimeError("No verified current HKD/CNY rate")
         time.sleep(15)
 
 
@@ -254,6 +268,8 @@ def main():
         "prices": prices, "fx": fx,
     }
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if "finance.yahoo.com/" in fx["url"]:
+        quote["stock_source"] += "；港股折算采用 Yahoo 财经备用汇率"
     dest = DATA_DIR / "quotes.json"
     temporary = dest.with_suffix(".tmp")
     temporary.write_text(json.dumps(quote, ensure_ascii=False, indent=2) + "\n")
