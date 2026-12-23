@@ -1,12 +1,18 @@
-name: Update portfolio and deploy Pages
+name: Deploy game site
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - '.github/portfolio/**'
       - '.github/workflows/portfolio-pages.yml'
-      - 'portfolio/index.html'
+      - 'index.html'
+      - 'generator-worker.js'
+      - 'generator.js'
+      - 'puzzle-data.js'
+      - 'puzzle-library.js'
+      - 'solver.js'
+      - 'dogs/**'
+
 permissions:
   contents: read
   pages: write
@@ -23,71 +29,31 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout public site
+      - name: Checkout site
         uses: actions/checkout@v6
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-
-      - name: Fetch and verify today's quotes
-        id: quotes
-        env:
-          PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
-          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
-          PORTFOLIO_HOLDINGS_JSON: ${{ secrets.PORTFOLIO_HOLDINGS_JSON }}
-          PORTFOLIO_DEBT_JSON: ${{ secrets.PORTFOLIO_DEBT_JSON }}
-        run: python .github/portfolio/cloud_update.py
-
-      - name: Generate report
-        if: steps.quotes.outputs.stage == 'final'
-        env:
-          PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
-          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
-        run: python .github/portfolio/build_report.py
-
-      - name: Preserve full report and refresh A-share figures
-        if: steps.quotes.outputs.stage == 'a'
-        env:
-          PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
-          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
-          PORTFOLIO_PREVIOUS_HTML: ${{ runner.temp }}/portfolio-previous.html
-        run: |
-          curl --fail --location --silent --show-error --max-time 25 \
-            'https://yuzhangsue-hash.github.io/xiaogou-saolei/portfolio/index.html' \
-            --output "$PORTFOLIO_PREVIOUS_HTML"
-          python .github/portfolio/update_a_close.py
-
-      - name: Prepare static site without source data
-        if: steps.quotes.outputs.publish == 'true'
-        env:
-          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
-          PORTFOLIO_SITE_DIR: _site/portfolio
+      - name: Prepare game-only static site
         run: |
           mkdir -p _site/portfolio
           cp .nojekyll index.html generator-worker.js generator.js puzzle-data.js puzzle-library.js solver.js _site/
           cp -R dogs _site/
-          python .github/portfolio/write_fresh_index.py
+          printf '%s\n' '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>页面已迁移</title><p>此页面不再公开提供。</p></html>' > _site/portfolio/index.html
+          cp _site/portfolio/index.html _site/portfolio/report.html
           test ! -e _site/portfolio/holdings.json
           test ! -e _site/portfolio/debt.json
           test ! -e _site/portfolio/quotes.json
 
       - name: Configure Pages
-        if: steps.quotes.outputs.publish == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
-        if: steps.quotes.outputs.publish == 'true'
         uses: actions/upload-pages-artifact@v4
         with:
           path: _site
 
       - name: Allow Pages artifact metadata to become available
-        if: steps.quotes.outputs.publish == 'true'
         run: sleep 12
 
       - name: Deploy Pages
-        if: steps.quotes.outputs.publish == 'true'
         id: deployment
         uses: actions/deploy-pages@v4
