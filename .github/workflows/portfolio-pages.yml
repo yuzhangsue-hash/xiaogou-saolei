@@ -1,18 +1,12 @@
-name: Deploy game site
+name: Update portfolio and deploy Pages
 
 on:
   workflow_dispatch:
   push:
     paths:
+      - '.github/portfolio/**'
       - '.github/workflows/portfolio-pages.yml'
-      - 'index.html'
-      - 'generator-worker.js'
-      - 'generator.js'
-      - 'puzzle-data.js'
-      - 'puzzle-library.js'
-      - 'solver.js'
-      - 'dogs/**'
-
+      - 'portfolio/index.html'
 permissions:
   contents: read
   pages: write
@@ -29,31 +23,118 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout site
+      - name: Checkout public site
         uses: actions/checkout@v6
 
-      - name: Prepare game-only static site
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Reconcile updated report positions
+        env:
+          PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
+          PORTFOLIO_HOLDINGS_JSON: ${{ secrets.PORTFOLIO_HOLDINGS_JSON }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from decimal import Decimal
+          from pathlib import Path
+          raw = json.loads(os.environ["PORTFOLIO_HOLDINGS_JSON"])
+          lots = raw["lots"]
+          # These are the two updated position quantities and total cost amounts
+          # displayed in the approved public report. Do not print private inputs.
+          targets = {
+              "301280": (26400, 32400, Decimal("1466677.44")),
+              "300733": (250000, 236000, Decimal("3430614.00")),
+          }
+          for code, (previous_qty, target_qty, target_cost) in targets.items():
+              group = [x for x in lots if x["account"] == "华泰信用" and x["code"] == code]
+              current_qty = sum(int(x["quantity"]) for x in group)
+              if current_qty == target_qty:
+                  continue
+              if current_qty != previous_qty:
+                  raise ValueError("Position baseline changed; reconcile before publishing")
+              current_cost = sum((Decimal(x["cost"]) * int(x["quantity"]) for x in group), Decimal(0))
+              if target_qty > current_qty:
+                  new_qty = target_qty - current_qty
+                  new_cost = (target_cost - current_cost) / new_qty
+                  if new_cost <= 0:
+                      raise ValueError("Invalid incremental cost")
+                  lots.append({**group[0], "quantity": new_qty, "cost": str(new_cost),
+                               "trade_date": "2026-12-23", "trade_price": str(new_cost)})
+              else:
+                  first = lots.index(group[0])
+                  for x in group:
+                      lots.remove(x)
+                  replacement = {**group[0], "quantity": target_qty, "cost": str(current_cost/current_qty)}
+                  replacement.pop("trade_date", None)
+                  replacement.pop("trade_price", None)
+                  lots.insert(first, replacement)
+          output = Path(os.environ["PORTFOLIO_DATA_DIR"])
+          output.mkdir(parents=True, exist_ok=True)
+          destination = output / "holdings.json"
+          destination.write_text(json.dumps(raw, ensure_ascii=False))
+          destination.chmod(0o600)
+          PY
+
+      - name: Fetch and verify today's quotes
+        id: quotes
+        env:
+          PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
+          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
+          PORTFOLIO_HOLDINGS_JSON: ${{ secrets.PORTFOLIO_HOLDINGS_JSON }}
+          PORTFOLIO_DEBT_JSON: ${{ secrets.PORTFOLIO_DEBT_JSON }}
+        run: python .github/portfolio/cloud_update.py
+
+      - name: Generate report
+        if: steps.quotes.outputs.stage == 'final'
+        env:
+          PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
+          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
+        run: python .github/portfolio/build_report.py
+
+      - name: Preserve full report and refresh A-share figures
+        if: steps.quotes.outputs.stage == 'a'
+        env:
+          PORTFOLIO_DATA_DIR: ${{ runner.temp }}/portfolio-data
+          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
+          PORTFOLIO_PREVIOUS_HTML: ${{ runner.temp }}/portfolio-previous.html
+        run: |
+          curl --fail --location --silent --show-error --max-time 25 \
+            'https://yuzhangsue-hash.github.io/xiaogou-saolei/portfolio/index.html' \
+            --output "$PORTFOLIO_PREVIOUS_HTML"
+          python .github/portfolio/update_a_close.py
+
+      - name: Prepare static site without source data
+        if: steps.quotes.outputs.publish == 'true'
+        env:
+          PORTFOLIO_OUTPUT: ${{ runner.temp }}/portfolio-report.html
+          PORTFOLIO_SITE_DIR: _site/portfolio
         run: |
           mkdir -p _site/portfolio
           cp .nojekyll index.html generator-worker.js generator.js puzzle-data.js puzzle-library.js solver.js _site/
           cp -R dogs _site/
-          printf '%s\n' '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>页面已迁移</title><p>此页面不再公开提供。</p></html>' > _site/portfolio/index.html
-          cp _site/portfolio/index.html _site/portfolio/report.html
+          python .github/portfolio/write_fresh_index.py
           test ! -e _site/portfolio/holdings.json
           test ! -e _site/portfolio/debt.json
           test ! -e _site/portfolio/quotes.json
 
       - name: Configure Pages
+        if: steps.quotes.outputs.publish == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
+        if: steps.quotes.outputs.publish == 'true'
         uses: actions/upload-pages-artifact@v4
         with:
           path: _site
 
       - name: Allow Pages artifact metadata to become available
+        if: steps.quotes.outputs.publish == 'true'
         run: sleep 12
 
       - name: Deploy Pages
+        if: steps.quotes.outputs.publish == 'true'
         id: deployment
         uses: actions/deploy-pages@v4
