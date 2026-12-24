@@ -260,7 +260,10 @@ def main():
     html.append('</div></details></div>')
     hk_quote_time = quotes["prices"].get("06067", {}).get("time", "")
     hk_closed = hk_quote_time.startswith(quotes["as_of"][:10]) and "港股已收盘" in hk_quote_time
-    hk_badge = '<span class="badge">港股已收盘</span>' if hk_closed else '<span class="badge warn">港股盘中参考价</span>'
+    if "港股休市" in hk_quote_time:
+        hk_badge = '<span class="badge">港股休市 · ' + escape(hk_quote_time[:10]) + ' 收盘价</span>'
+    else:
+        hk_badge = '<span class="badge">港股已收盘</span>' if hk_closed else '<span class="badge warn">港股盘中参考价</span>'
     html.append('<div class="body"><div class="status"><span class="badge">A 股收盘后报价</span>' + hk_badge + '</div>')
     html.append(f'<section class="alert-panel" aria-label="回本预警"><h2>回本预警 · {len(warnings)} 笔</h2>')
     if warnings:

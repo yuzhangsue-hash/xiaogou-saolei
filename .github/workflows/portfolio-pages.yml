@@ -2,6 +2,9 @@ name: Update portfolio and deploy Pages
 
 on:
   workflow_dispatch:
+  schedule:
+    # Additional recovery attempt, 17:00 Beijing on weekdays.
+    - cron: '0 9 * * 1-5'
   push:
     paths:
       - '.github/portfolio/**'

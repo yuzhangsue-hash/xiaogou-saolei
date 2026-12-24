@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 DATA_DIR = Path(os.environ.get("PORTFOLIO_DATA_DIR", Path(__file__).resolve().parent.parent / "data"))
+TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
 GOOGLE_FX_URL = "https://www.google.com/finance/quote/HKD-CNY?hl=zh"
 QUOTE_URL = "https://push2.eastmoney.com/api/qt/ulist.np/get"
 A_STOCKS = {
@@ -87,6 +88,11 @@ def quote_url(code):
     return f"https://quote.eastmoney.com/{prefix}{code}.html"
 
 
+def hk_auction_start(day):
+    # HKEX Christmas Eve and New Year's Eve are half trading days when open.
+    return (12, 8) if (day.month, day.day) in {(12, 24), (12, 31)} else (16, 8)
+
+
 def fetch_quotes(names, today, now, final, endpoint=QUOTE_URL):
     secids = ",".join(f"{market_id(code)}.{code}" for code in names)
     params = urlencode({"fltt": 2, "invt": 2, "fields": "f12,f13,f14,f2,f18,f124", "secids": secids})
@@ -108,14 +114,14 @@ def fetch_quotes(names, today, now, final, endpoint=QUOTE_URL):
             raise ValueError(f"A-share close not confirmed for {code}")
         # HKEX's closing auction ends randomly between 16:08 and 16:10.
         # A final quote can therefore legitimately carry a pre-16:10 timestamp.
-        if code == "06067" and final and timestamp.time() < datetime.strptime("16:08", "%H:%M").time():
+        if code == "06067" and final and timestamp.time() < now.replace(hour=hk_auction_start(today)[0], minute=hk_auction_start(today)[1], second=0, microsecond=0).time():
             raise ValueError("Hong Kong closing auction quote not confirmed yet")
         current = decimal(row.get("f2"), f"{code} price")
         previous = decimal(row.get("f18"), f"{code} previous close")
         found[code] = {
             "price": str(current), "previous_close": str(previous),
             "time": timestamp.strftime("%Y-%m-%d %H:%M:%S") + (" 北京时间，港股已收盘" if code == "06067" and final else " 北京时间，港股盘中" if code == "06067" else " 北京时间，A股收盘后"),
-            "url": quote_url(code),
+            "url": quote_url(code), "source": "东方财富",
         }
     return found
 
@@ -133,6 +139,75 @@ def write_a_report(prices, now):
     target.write_text(page)
 
 
+def tencent_quote(code, name, today, now):
+    """Verify unadjusted daily close against Tencent's snapshot and market state."""
+    prefix = "hk" if code == "06067" else "sh" if code.startswith("6") else "sz"
+    symbol = prefix + code
+    start = today - timedelta(days=14)
+    query = urlencode({"param": f"{symbol},day,{start},{today},15"})
+    payload = json.loads(get(f"{TENCENT_KLINE_URL}?{query}", retries=1))
+    if payload.get("code") != 0:
+        raise ValueError("Tencent daily quote unavailable")
+    data = payload["data"][symbol]
+    bars, snapshot = data["day"], data["qt"][symbol]
+    if snapshot[2] != code or snapshot[1].replace(" ", "") != name.replace(" ", ""):
+        raise ValueError(f"Tencent identity mismatch for {code}")
+    market = data["qt"]["market"][0]
+    parts = market.split("|")
+    market_stamp = datetime.strptime(parts[0], "%Y-%m-%d %H:%M:%S").replace(tzinfo=BEIJING)
+    if market_stamp.date() != today or market_stamp > now + timedelta(minutes=3):
+        raise ValueError(f"Tencent market state date mismatch for {code}")
+    state = next((p for p in parts[1:] if p.startswith(prefix.upper() + "_")), "")
+    if not state.startswith(prefix.upper() + "_close_"):
+        raise ValueError(f"Tencent market not confirmed closed for {code}")
+    cutoff = hk_auction_start(today) if prefix == "hk" else (15, 0)
+    # On an HK trading day, wait until the random closing auction has finished.
+    minute = cutoff[1] + (2 if prefix == "hk" else 0)
+    if now < now.replace(hour=cutoff[0], minute=minute, second=0, microsecond=0):
+        raise ValueError(f"Closing window not finished for {code}")
+    if len(bars) < 2 or bars[-1][0] <= bars[-2][0]:
+        raise ValueError(f"Tencent daily history incomplete for {code}")
+    day = datetime.strptime(bars[-1][0], "%Y-%m-%d").date()
+    price = decimal(bars[-1][2], f"{code} daily close")
+    current = decimal(snapshot[3], f"{code} snapshot price")
+    if price != current:
+        raise ValueError(f"Tencent daily close and quote disagree for {code}")
+    if prefix == "hk":
+        stamp = datetime.strptime(snapshot[30], "%Y/%m/%d %H:%M:%S").replace(tzinfo=BEIJING)
+    else:
+        stamp = datetime.strptime(snapshot[30], "%Y%m%d%H%M%S").replace(tzinfo=BEIJING)
+    if stamp.date() != day or stamp > now + timedelta(minutes=3):
+        raise ValueError(f"Tencent snapshot trading date mismatch for {code}")
+    if day == today:
+        if prefix != "hk" and stamp.hour < 15:
+            raise ValueError(f"Tencent A-share closing snapshot not confirmed for {code}")
+        previous = decimal(snapshot[4], f"{code} previous close")
+        label = f"{day} 日线收盘价（腾讯证券，核验于 {market_stamp:%H:%M:%S} 北京时间）"
+        label += "，港股已收盘" if prefix == "hk" else "，A股收盘后"
+    elif prefix == "hk" and "休市" in state and 0 < (today-day).days <= 7:
+        # No HK trade today: retain the last actual close; today's HK price P/L is zero.
+        previous = price
+        label = f"{day} 港股休市，沿用上一交易日收盘价（腾讯证券）"
+    else:
+        raise ValueError(f"Tencent stale daily quote for {code}: {day}")
+    return {
+        "price": str(price), "previous_close": str(previous), "time": label,
+        "url": f"https://gu.qq.com/{symbol}", "source": "腾讯证券",
+    }
+
+
+def fetch_tencent_quotes(names, today):
+    # Only public security symbols are sent, individually, never quantities or account data.
+    with ThreadPoolExecutor(max_workers=min(5, len(names))) as pool:
+        futures = {code: pool.submit(tencent_quote, code, name, today, datetime.now(BEIJING))
+                   for code, name in names.items()}
+        return {code: future.result() for code, future in futures.items()}
+
+
+def quote_sources(prices):
+    return "、".join(sorted({q.get("source", "东方财富") for q in prices.values()}))
+
+
 def retry_quotes(names, today, final, deadline):
     market = "HK" if "06067" in names else "A"
     while True:
@@ -143,8 +218,14 @@ def retry_quotes(names, today, final, deadline):
                 return result
             except (ValueError, RuntimeError, KeyError, TypeError, AttributeError) as error:
                 print(f"{market} close pending: {error}", flush=True)
+        try:
+            result = fetch_tencent_quotes(names, today)
+            print(f"Verified {market} daily closes via Tencent fallback", flush=True)
+            return result
+        except (ValueError, RuntimeError, KeyError, TypeError, IndexError, AttributeError) as error:
+            print(f"{market} Tencent fallback pending: {error}", flush=True)
         if datetime.now(BEIJING) >= deadline:
-            raise RuntimeError(f"{market} close unavailable from both endpoints")
+            raise RuntimeError(f"{market} close unavailable from Eastmoney and Tencent")
         time.sleep(15 if final else 8)
 
 
@@ -224,6 +305,15 @@ def main():
         time.sleep((hong_kong_close - now).total_seconds())
         now = datetime.now(BEIJING)
     final = now >= hong_kong_close
+    if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        try:
+            live = get("https://yuzhangsue-hash.github.io/xiaogou-saolei/portfolio/index.html", retries=1)
+            if f"本次报价 {today}" in live and "港股及饼图沿用上一完整报告" not in live and (
+                    '<span class="badge">港股已收盘</span>' in live or '<span class="badge">港股休市 · ' in live):
+                print("Today's full report is already deployed; recovery run not needed")
+                return 0
+        except RuntimeError:
+            pass
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     for filename, secret in (("holdings.json", "PORTFOLIO_HOLDINGS_JSON"), ("debt.json", "PORTFOLIO_DEBT_JSON")):
         target = DATA_DIR / filename
@@ -237,7 +327,7 @@ def main():
     if not final:
         prices = retry_quotes(A_STOCKS, today, False, market_close + timedelta(minutes=12))
         quote = {
-            "as_of": datetime.now(BEIJING).strftime("%Y-%m-%d %H:%M A股收盘后报价（北京时间）"),
+            "as_of": datetime.now(BEIJING).strftime("%Y-%m-%d %H:%M A股收盘后报价（北京时间）") + " · " + quote_sources(prices),
             "prices": prices,
         }
         (DATA_DIR / "quotes.json").write_text(json.dumps(quote, ensure_ascii=False))
@@ -263,8 +353,8 @@ def main():
     quote = {
         "as_of": now.strftime("%Y-%m-%d %H:%M 收盘后报价（北京时间）"),
         "previous_close_date": "上一交易日",
-        "previous_close_source": "东方财富行情接口昨收字段 f18，" + now.strftime("%Y-%m-%d %H:%M 北京时间读取"),
-        "stock_source": "东方财富行情接口，" + ("A股与港股收盘后" if final else "A股收盘后、港股盘中") + "，" + now.strftime("%Y-%m-%d %H:%M 北京时间读取"),
+        "previous_close_source": quote_sources(prices) + "行情昨收字段；休市市场沿用最近实际收盘价，" + now.strftime("%Y-%m-%d %H:%M 北京时间读取"),
+        "stock_source": quote_sources(prices) + "行情接口，" + now.strftime("%Y-%m-%d %H:%M 北京时间读取") + "；港股：" + prices["06067"]["time"],
         "prices": prices, "fx": fx,
     }
     DATA_DIR.mkdir(parents=True, exist_ok=True)
