@@ -45,35 +45,48 @@ jobs:
           from pathlib import Path
           raw = json.loads(os.environ["PORTFOLIO_HOLDINGS_JSON"])
           lots = raw["lots"]
-          # These are the two updated position quantities and total cost amounts
-          # displayed in the approved public report. Do not print private inputs.
+          # Apply only outstanding transitions from the approved displayed report.
+          # Final matching quantities are left alone, which prevents replaying trades.
           targets = {
-              "301280": (26400, 32400, Decimal("1466677.44")),
-              "300733": (250000, 236000, Decimal("3430614.00")),
+              ("华泰信用", "301280"): [(26400, 32400, "1466677.44", "2026-12-23")],
+              ("华泰信用", "300733"): [(250000, 236000, None, "2026-12-23"),
+                                       (236000, 0, None, "2026-12-24")],
+              ("华泰信用", "300568"): [(607600, 911400, "13332171.20", "2026-12-24")],
+              ("中银信用", "002741"): [(0, 69500, "1126709.00", "2026-12-24")],
+              ("中银信用", "300733"): [(454480, 381280, None, "2026-12-24")],
           }
-          for code, (previous_qty, target_qty, target_cost) in targets.items():
-              group = [x for x in lots if x["account"] == "华泰信用" and x["code"] == code]
-              current_qty = sum(int(x["quantity"]) for x in group)
-              if current_qty == target_qty:
-                  continue
-              if current_qty != previous_qty:
+          for (account, code), transitions in targets.items():
+              group = [x for x in lots if x["account"] == account and x["code"] == code]
+              quantity = sum(int(x["quantity"]) for x in group)
+              states = [transitions[0][0]] + [step[1] for step in transitions]
+              if quantity not in states:
                   raise ValueError("Position baseline changed; reconcile before publishing")
-              current_cost = sum((Decimal(x["cost"]) * int(x["quantity"]) for x in group), Decimal(0))
-              if target_qty > current_qty:
-                  new_qty = target_qty - current_qty
-                  new_cost = (target_cost - current_cost) / new_qty
-                  if new_cost <= 0:
-                      raise ValueError("Invalid incremental cost")
-                  lots.append({**group[0], "quantity": new_qty, "cost": str(new_cost),
-                               "trade_date": "2026-12-23", "trade_price": str(new_cost)})
-              else:
-                  first = lots.index(group[0])
-                  for x in group:
-                      lots.remove(x)
-                  replacement = {**group[0], "quantity": target_qty, "cost": str(current_cost/current_qty)}
-                  replacement.pop("trade_date", None)
-                  replacement.pop("trade_price", None)
-                  lots.insert(first, replacement)
+              remaining = transitions[states.index(quantity):]
+              for previous_qty, target_qty, target_cost, trade_date in remaining:
+                  group = [x for x in lots if x["account"] == account and x["code"] == code]
+                  current_qty = sum(int(x["quantity"]) for x in group)
+                  if current_qty != previous_qty:
+                      raise ValueError("Position transition baseline mismatch")
+                  current_cost = sum((Decimal(x["cost"]) * int(x["quantity"]) for x in group), Decimal(0))
+                  if target_qty > current_qty:
+                      new_qty = target_qty - current_qty
+                      new_cost = (Decimal(target_cost) - current_cost) / new_qty
+                      if new_cost <= 0:
+                          raise ValueError("Invalid incremental cost")
+                      template = group[0] if group else next(x for x in lots if x["code"] == code)
+                      lots.append({"account": account, "code": code, "name": template["name"],
+                                   "currency": template["currency"], "quantity": new_qty,
+                                   "cost": str(new_cost), "trade_date": trade_date,
+                                   "trade_price": str(new_cost)})
+                  else:
+                      first = lots.index(group[0])
+                      for x in group:
+                          lots.remove(x)
+                      if target_qty:
+                          replacement = {**group[0], "quantity": target_qty, "cost": str(current_cost/current_qty)}
+                          replacement.pop("trade_date", None)
+                          replacement.pop("trade_price", None)
+                          lots.insert(first, replacement)
           output = Path(os.environ["PORTFOLIO_DATA_DIR"])
           output.mkdir(parents=True, exist_ok=True)
           destination = output / "holdings.json"
